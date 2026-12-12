@@ -14,6 +14,7 @@ pub fn clone_profile(
     new_name: &str,
     options: CloneOptions,
 ) -> Result<PathBuf, String> {
+    validate_name(new_name)?;
     if !source.exists() {
         return Err("Quellprofil existiert nicht".to_string());
     }
@@ -68,9 +69,18 @@ fn create_zip_backup(source: &Path, parent: &Path) -> Result<(), String> {
 
     let profile_name = source.file_name().unwrap().to_string_lossy();
     let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let zip_path = backup_root.join(format!("{}_{}.zip", profile_name, timestamp));
+    let zip_path = backup_root.join(format!(
+        "{}_{}_{}.zip",
+        profile_name,
+        timestamp,
+        uuid::Uuid::new_v4()
+    ));
 
-    let file = File::create(zip_path).map_err(|e| e.to_string())?;
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(zip_path)
+        .map_err(|e| e.to_string())?;
     let mut zip = ZipWriter::new(file);
     let options: FileOptions<()> =
         FileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -110,17 +120,67 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn change_profile_name_in_sii(content: &str, new_name: &str) -> Result<String, String> {
-    let re = Regex::new(r#"(?m)^(?P<indent>\s*)profile_name\s*:\s*"?[^"\r\n]*"?"#)
-        .map_err(|e| e.to_string())?;
-
-    if !re.is_match(content) {
-        return Err("Profilname konnte nicht gelesen werden".to_string());
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty()
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
+    {
+        return Err("Ungültiger Profilname".into());
     }
+    Ok(())
+}
 
-    Ok(re
-        .replace(content, |caps: &regex::Captures| {
-            format!("{}profile_name: \"{}\"", &caps["indent"], new_name)
-        })
-        .to_string())
+pub(crate) fn change_profile_name_in_sii(content: &str, new_name: &str) -> Result<String, String> {
+    validate_name(new_name)?;
+    let re = Regex::new(r#"(?m)^[ \t]*profile_name[ \t]*:[ \t]*("(?:\\.|[^"\\\r\n])*"|[^\s"]+)"#)
+        .map_err(|e| e.to_string())?;
+    let mut matches = re.captures_iter(content);
+    let value = matches
+        .next()
+        .and_then(|c| c.get(1))
+        .ok_or("Profilname konnte nicht gelesen werden")?;
+    if matches.next().is_some() {
+        return Err("Mehrere Profilnamen gefunden".into());
+    }
+    let mut output = content.to_owned();
+    output.replace_range(value.range(), &format!("\"{new_name}\""));
+    Ok(output)
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[test]
+    fn preserve_layout_and_reject_invalid_names() {
+        for ending in ["", "\n", "\r\n"] {
+            let input = format!("  profile_name : \"Old Name\"  # test{ending}");
+            assert_eq!(
+                change_profile_name_in_sii(&input, "Köln").unwrap(),
+                input.replace("Old Name", "Köln")
+            );
+        }
+        for name in [" ", "a\"b", "a\\b", "a\nb"] {
+            assert!(validate_name(name).is_err());
+        }
+    }
+    #[test]
+    fn separate_backups() {
+        let parent = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let source = parent.join("41");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("profile.sii"), "test").unwrap();
+        for _ in 0..2 {
+            create_zip_backup(&source, &parent).unwrap();
+        }
+        let files = fs::read_dir(parent.join("Save Edit Tool Profile Backups"))
+            .unwrap()
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 2);
+        for file in files {
+            let mut zip = zip::ZipArchive::new(File::open(file.unwrap().path()).unwrap()).unwrap();
+            assert_eq!(zip.by_name("profile.sii").unwrap().size(), 4);
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
 }

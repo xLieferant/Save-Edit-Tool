@@ -1,9 +1,11 @@
 use crate::dev_log;
+use crate::features::profile_clone::logic::{change_profile_name_in_sii, validate_name};
 use crate::shared::current_profile::require_current_profile;
 use crate::shared::decrypt::decrypt_if_needed;
 use crate::shared::hex_float::text_to_hex;
 use crate::state::AppProfileState;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use tauri::command;
 
@@ -28,64 +30,100 @@ pub fn profile_rename(
         return Err("profile.sii nicht gefunden".into());
     }
 
-    // 3. Decrypt & Read
-    let content = decrypt_if_needed(&profile_sii).map_err(|e| e.to_string())?;
-
-    // 4. Replace Name in Content
-    let new_content = change_profile_name_in_sii(&content, &new_name)?;
-
-    // 5. Write back profile.sii
-    fs::write(&profile_sii, new_content)
-        .map_err(|e| format!("Fehler beim Schreiben von profile.sii: {}", e))?;
-
-    // 6. Rename Folder (Input Text -> Hex)
+    validate_name(&new_name)?;
     let parent = profile_path.parent().ok_or("Kein Elternordner gefunden")?;
-    let new_dir_name = text_to_hex(&new_name);
-    let new_profile_path = parent.join(&new_dir_name);
-
-    if new_profile_path.exists() && new_profile_path != profile_path {
-        return Err(format!(
-            "Ein Profilordner mit dem Namen '{}' existiert bereits.",
-            new_dir_name
-        ));
+    let target = parent.join(text_to_hex(&new_name));
+    check_target(profile_path, &target)?;
+    let content = decrypt_if_needed(&profile_sii)?;
+    let updated = change_profile_name_in_sii(&content, &new_name)?;
+    let mut current = profile_state
+        .current_profile
+        .lock()
+        .map_err(|_| "Profilstatus gesperrt")?;
+    if current.as_deref() != Some(profile_path_str.as_str()) {
+        return Err("Profil wurde inzwischen gewechselt".into());
     }
-
-    if new_profile_path != profile_path {
-        fs::rename(profile_path, &new_profile_path)
-            .map_err(|e| format!("Fehler beim Umbenennen des Ordners: {}", e))?;
-
-        // 7. Update State with new path
-        *profile_state.current_profile.lock().unwrap() =
-            Some(new_profile_path.to_string_lossy().to_string());
-
-        dev_log!(
-            "Profil erfolgreich umbenannt nach: {}",
-            new_profile_path.display()
-        );
-        Ok(new_profile_path.to_string_lossy().to_string())
-    } else {
-        Ok(profile_path_str)
-    }
+    commit_profile(profile_path, &target, updated.as_bytes())?;
+    let path = target.to_string_lossy().to_string();
+    *current = Some(path.clone());
+    Ok(path)
 }
 
-fn change_profile_name_in_sii(content: &str, new_name: &str) -> Result<String, String> {
-    let mut result = String::new();
-    let mut found = false;
+fn check_target(source: &Path, target: &Path) -> Result<(), String> {
+    if source != target && target.try_exists().map_err(|e| e.to_string())? {
+        return Err("Ein Profilordner mit diesem Namen existiert bereits.".into());
+    }
+    Ok(())
+}
 
-    for line in content.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("profile_name:") {
-            // Replace the line with the new name
-            result.push_str(&format!(" profile_name: \"{}\"", new_name));
-            found = true;
-        } else {
-            result.push_str(line);
+fn commit_profile(source: &Path, target: &Path, data: &[u8]) -> Result<(), String> {
+    check_target(source, target)?;
+    let temp = format!(".profile-{}.tmp", uuid::Uuid::new_v4());
+    let staged = source.join(&temp);
+    let mut file = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&staged)
+        .map_err(|e| e.to_string())?;
+    let result = file.write_all(data).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(e) = result {
+        let _ = fs::remove_file(&staged);
+        return Err(e.to_string());
+    }
+    let moved = source != target;
+    if moved {
+        if let Err(e) = fs::rename(source, target) {
+            let _ = fs::remove_file(&staged);
+            return Err(format!("Fehler beim Umbenennen des Ordners: {e}"));
         }
-        result.push_str("\r\n");
     }
+    let staged = target.join(temp);
+    if let Err(e) = fs::rename(&staged, target.join("profile.sii")) {
+        let _ = fs::remove_file(staged);
+        if moved {
+            if let Err(rollback) = fs::rename(target, source) {
+                return Err(format!(
+                    "Speichern fehlgeschlagen: {e}. Rückgabe fehlgeschlagen: {rollback}. Original unter {}",
+                    target.display()
+                ));
+            }
+        }
+        return Err(format!("Fehler beim Speichern von profile.sii: {e}"));
+    }
+    Ok(())
+}
 
-    if !found {
-        return Err("Konnte 'profile_name' in profile.sii nicht finden.".into());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_moves_preserve_original_bytes() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let src = root.join("41");
+        let dst = root.join("42");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir(&dst).unwrap();
+        fs::write(src.join("profile.sii"), [255, 0, 1]).unwrap();
+        for target in [&dst, &root.join("missing/43")] {
+            assert!(commit_profile(&src, target, b"new").is_err());
+            assert_eq!(fs::read(src.join("profile.sii")).unwrap(), [255, 0, 1]);
+            assert_eq!(fs::read_dir(&src).unwrap().count(), 1);
+        }
+        fs::remove_dir(&dst).unwrap();
+        commit_profile(&src, &dst, b"new").unwrap();
+        assert_eq!(fs::read(dst.join("profile.sii")).unwrap(), b"new");
+        fs::remove_dir_all(root).unwrap();
     }
-    Ok(result)
+    #[test]
+    fn failed_replacement_restores_directory() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let src = root.join("41");
+        let dst = root.join("42");
+        fs::create_dir_all(src.join("profile.sii")).unwrap();
+        assert!(commit_profile(&src, &dst, b"new").is_err());
+        assert!(src.join("profile.sii").is_dir());
+        assert!(!dst.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 }
