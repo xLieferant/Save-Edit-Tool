@@ -253,6 +253,8 @@ fn main() {
                 features::profile_manager::commands::set_selected_game,
                 features::profile_manager::commands::get_selected_game,
                 // Profile Editing
+                features::save_editor::commands::preview_map_discovery,
+                features::save_editor::commands::apply_map_discovery,
                 features::save_editor::commands::read_project_coaches,
                 features::save_editor::commands::edit_career_xp,
                 features::save_editor::commands::edit_money,

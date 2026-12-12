@@ -1,4 +1,13 @@
 {
+  "map_discovery": {
+    "title": "Mapa e GPS · 100%",
+    "desc": "Feche o jogo. Selecione game.sii de um jogo salvo compatível a 100% ou, para ETS2, map_items.bin do ETS2SE-CLI.",
+    "confirm": "{before} → {total} itens (+{added}). Confira versão, mapa, mods e DLCs. Após o backup será exibido 100%. O jogo pode recalcular o valor. Aplicar?",
+    "done": "Mapa salvo. Confira no jogo.",
+    "invalid": "Fonte ou jogo salvo inválido.",
+    "mismatch": "Fonte incompleta ou incompatível.",
+    "unchanged": "Nenhum item novo."
+  },
   "save_format": {
     "checking": "Verificando o formato de salvamento…",
     "correct": "Formato de salvamento: 2 · configurado",

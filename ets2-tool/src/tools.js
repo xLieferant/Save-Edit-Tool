@@ -1,3 +1,4 @@
+import { localizeError } from "./modules/shared/i18n.js";
 import { activeGame, distanceUnit, displayDistance, storedDistance, formatGameMoney } from "./modules/shared/game_units.js";
 import { openThemeSettings } from "./modules/shared/theme_settings.js";
 ﻿import {
@@ -494,6 +495,35 @@ export const tools = {
   ],
 
   profile: [
+    {
+      title: "map_discovery.title",
+      desc: "map_discovery.desc",
+      img: "./images/map-discovery.svg",
+      action: async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          const context = selectedSaveContext();
+          const preview = await window.invoke("preview_map_discovery");
+          if (!preview) return;
+          assertSelectedSave(context);
+          const prompt = await window.t("map_discovery.confirm", {
+            before: preview.before, total: preview.total, added: preview.total - preview.before,
+          });
+          if (!window.confirm(prompt)) return;
+          assertSelectedSave(context);
+          await window.invoke("apply_map_discovery", { token: preview.token });
+          await window.showToast("map_discovery.done", {}, "success");
+          await window.loadProfileData();
+        } catch (error) {
+          const key = String(error);
+          if (key.startsWith("map_discovery.")) await window.showToast(key, {}, "error");
+          else await window.showToast(await localizeError(error), {}, "error");
+        } finally {
+          button.disabled = false;
+        }
+      },
+    },
     {
       title: "tools.profile.change_xp.title",
       desc: "tools.profile.change_xp.desc",

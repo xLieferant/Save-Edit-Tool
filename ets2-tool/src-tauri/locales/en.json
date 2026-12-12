@@ -1,4 +1,13 @@
 {
+  "map_discovery": {
+    "title": "Map & GPS · 100%",
+    "desc": "Close the game. Select game.sii from a matching 100% save or, for ETS2, map_items.bin from ETS2SE-CLI.",
+    "confirm": "{before} → {total} entries (+{added}). Continue only with matching version, map, mods and DLCs. After backup the display will be set to 100%. The game may recalculate it. Apply?",
+    "done": "Map data saved. Check in game.",
+    "invalid": "Invalid map source or save.",
+    "mismatch": "Incomplete or incompatible source. Check version and DLCs.",
+    "unchanged": "No new map items."
+  },
   "save_format": {
     "checking": "Checking save format…",
     "correct": "Save format: 2 · configured",

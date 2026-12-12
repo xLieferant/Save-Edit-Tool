@@ -1,4 +1,13 @@
 {
+  "map_discovery": {
+    "title": "Mapa y GPS · 100 %",
+    "desc": "Cierra el juego. Elige game.sii de una partida compatible al 100 % o, para ETS2, map_items.bin de ETS2SE-CLI.",
+    "confirm": "{before} → {total} elementos (+{added}). Comprueba versión, mapa, mods y DLC. Tras la copia se mostrará el 100 %. El juego puede recalcularlo. ¿Aplicar?",
+    "done": "Mapa guardado. Compruébalo en el juego.",
+    "invalid": "Fuente o partida no válida.",
+    "mismatch": "Fuente incompleta o incompatible.",
+    "unchanged": "No hay elementos nuevos."
+  },
   "save_format": {
     "checking": "Comprobando el formato de guardado…",
     "correct": "Formato de guardado: 2 · configurado",

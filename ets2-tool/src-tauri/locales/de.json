@@ -1,4 +1,13 @@
 {
+  "map_discovery": {
+    "title": "Karte & Navi · 100 %",
+    "desc": "Spiel schließen. Wähle die game.sii eines passenden 100-%-Spielstands oder für ETS2 eine map_items.bin aus ETS2SE-CLI.",
+    "confirm": "{before} → {total} Einträge (+{added}). Nur bei gleicher Spielversion, Karte, Mods und DLCs fortfahren. Nach dem Backup wird die Anzeige auf 100 % gesetzt. Das Spiel kann sie neu berechnen. Anwenden?",
+    "done": "Kartendaten gespeichert. Bitte im Spiel prüfen.",
+    "invalid": "Kartenquelle oder Spielstand ungültig.",
+    "mismatch": "Quelle unvollständig oder inkompatibel. Version und DLCs prüfen.",
+    "unchanged": "Keine neuen Kartenobjekte gefunden."
+  },
   "save_format": {
     "checking": "Speicherformat wird geprüft…",
     "correct": "Speicherformat: 2 · korrekt konfiguriert",
