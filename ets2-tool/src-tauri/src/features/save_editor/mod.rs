@@ -1,6 +1,7 @@
 pub mod coaches;
 pub mod commands;
 pub mod document;
+mod map_discovery;
 pub mod safety;
 pub mod synchronization;
 

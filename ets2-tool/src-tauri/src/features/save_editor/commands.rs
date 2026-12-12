@@ -1176,3 +1176,143 @@ pub fn edit_save_config_value(
     );
     Ok(())
 }
+struct MapPlan {
+    token: String,
+    path: PathBuf,
+    game_hash: String,
+    info_hash: String,
+    ids: Vec<u64>,
+}
+
+static MAP_PLAN: std::sync::Mutex<Option<MapPlan>> = std::sync::Mutex::new(None);
+
+#[derive(Serialize)]
+pub struct MapPreview {
+    token: String,
+    before: usize,
+    total: usize,
+}
+
+fn map_targets(state: &AppProfileState) -> Result<ActiveSaveTargets, String> {
+    super::safety::ensure_game_closed(super::safety::selected_game(state)?)?;
+    active_selected_save_targets(state).map_err(|e| e.user_message)
+}
+
+fn map_text(bytes: &[u8]) -> Result<String, String> {
+    crate::shared::decrypt::decode_text_bytes(bytes, "map_discovery", &[])
+        .map_err(|e| e.to_string())
+}
+
+#[cfg_attr(not(test), command(async))]
+#[cfg_attr(test, command)]
+pub fn preview_map_discovery(
+    app: tauri::AppHandle,
+    profile_state: State<'_, AppProfileState>,
+) -> Result<Option<MapPreview>, String> {
+    use crate::shared::ets2data::validate::sha256_hex_bytes;
+    use tauri_plugin_dialog::DialogExt;
+    let state = profile_state.inner();
+    let targets = map_targets(state)?;
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter("map_items.bin / game.sii", &["bin", "sii"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|_| "map_discovery.invalid")?;
+    if super::safety::active_save(state)? != targets.game_sii_path {
+        return Err("save_selection_changed".into());
+    }
+    let game = super::safety::read_source(state, &targets.game_sii_path)?;
+    let info = super::safety::read_source(state, &targets.info_sii_path)?;
+    let meta = map_text(&info)?;
+    let ids = if path.file_name().is_some_and(|n| n == "game.sii") {
+        let donor_game = decrypt_if_needed(&path)?;
+        let donor_info = decrypt_if_needed(&path.with_file_name("info.sii"))?;
+        super::map_discovery::donor(&donor_game, &donor_info, &meta)?
+    } else {
+        if super::safety::selected_game(state)? != crate::shared::game::GameType::Ets2 {
+            return Err("map_discovery.mismatch".into());
+        }
+        let file = fs::File::open(path).map_err(|_| "map_discovery.invalid")?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        file.take(22_000_011)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "map_discovery.invalid")?;
+        super::map_discovery::catalogue(&bytes, &meta)?
+    };
+    let (_, _, before, total) = super::map_discovery::merge(&map_text(&game)?, &meta, &ids)?;
+    let token = uuid::Uuid::new_v4().to_string();
+    *MAP_PLAN.lock().map_err(|_| "save_state_unavailable")? = Some(MapPlan {
+        token: token.clone(),
+        path: targets.game_sii_path,
+        game_hash: sha256_hex_bytes(&game),
+        info_hash: sha256_hex_bytes(&info),
+        ids,
+    });
+    Ok(Some(MapPreview {
+        token,
+        before,
+        total,
+    }))
+}
+
+#[cfg_attr(not(test), command(async))]
+#[cfg_attr(test, command)]
+pub fn apply_map_discovery(
+    token: String,
+    profile_state: State<'_, AppProfileState>,
+    profile_cache: State<'_, ProfileCache>,
+    decrypt_cache: State<'_, DecryptCache>,
+) -> Result<(), String> {
+    use crate::shared::ets2data::validate::sha256_hex_bytes;
+    let _lock = super::safety::mutation_lock()?;
+    let state = profile_state.inner();
+    let targets = map_targets(state)?;
+    let plan = MAP_PLAN
+        .lock()
+        .map_err(|_| "save_state_unavailable")?
+        .take()
+        .filter(|p| p.token == token && p.path == targets.game_sii_path)
+        .ok_or("save_selection_changed")?;
+    let game = super::safety::read_source(state, &targets.game_sii_path)?;
+    let info = super::safety::read_source(state, &targets.info_sii_path)?;
+    if plan.game_hash != sha256_hex_bytes(&game) || plan.info_hash != sha256_hex_bytes(&info) {
+        return Err("save_changed_since_load".into());
+    }
+    let (after, meta, _, _) =
+        super::map_discovery::merge(&map_text(&game)?, &map_text(&info)?, &plan.ids)?;
+    backup_service::create_backup_for_targets_with_type(
+        state,
+        backup_service::BACKUP_TYPE_UNDO_BEFORE_EDIT,
+        UNDO_SNAPSHOT_LABEL,
+        &backup_service::recommended_targets(&targets.game_sii_path),
+    )
+    .map_err(|_| "undo_snapshot_failed")?;
+    if map_targets(state)?.game_sii_path != plan.path {
+        return Err("save_selection_changed".into());
+    }
+    let result = super::safety::write_save_pair(
+        &targets.game_sii_path,
+        &game,
+        &after,
+        &targets.info_sii_path,
+        &info,
+        &meta,
+        |candidate| {
+            if fs::read(candidate).map_err(|_| "save_read_failed")? != meta.as_bytes()
+                || fs::read(&targets.game_sii_path).map_err(|_| "save_read_failed")?
+                    != after.as_bytes()
+            {
+                return Err("save_errors.verification_failed".into());
+            }
+            Ok(())
+        },
+    );
+    invalidate_custom_reset_caches(profile_cache.inner(), decrypt_cache.inner(), &targets);
+    result?;
+    super::safety::remember_save(state, &targets.game_sii_path)
+}

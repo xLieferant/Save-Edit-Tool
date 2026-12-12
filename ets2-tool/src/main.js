@@ -52,6 +52,7 @@ const SAVE_MUTATION_COMMANDS = new Set([
   "edit_developer_value",
   "edit_level",
   "edit_money",
+  "apply_map_discovery",
   "edit_parking_doubles_value",
   "edit_player_experience",
   "edit_player_money",

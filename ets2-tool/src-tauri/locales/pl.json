@@ -1,4 +1,13 @@
 {
+  "map_discovery": {
+    "title": "Mapa i GPS · 100%",
+    "desc": "Zamknij grę. Wybierz game.sii ze zgodnego zapisu 100% lub dla ETS2 map_items.bin z ETS2SE-CLI.",
+    "confirm": "{before} → {total} elementów (+{added}). Sprawdź wersję, mapę, mody i DLC. Po wykonaniu kopii wskaźnik pokaże 100%. Gra może go przeliczyć. Zastosować?",
+    "done": "Zapisano mapę. Sprawdź w grze.",
+    "invalid": "Nieprawidłowe źródło lub zapis.",
+    "mismatch": "Niepełne lub niezgodne źródło.",
+    "unchanged": "Brak nowych elementów."
+  },
   "save_format": {
     "checking": "Sprawdzanie formatu zapisu…",
     "correct": "Format zapisu: 2 · skonfigurowany",
